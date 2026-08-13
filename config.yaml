@@ -68,10 +68,17 @@ evaluation:
 # Prompt Templates
 # ---------------------
 prompts:
-  qwen_system: |
+  # Call 1 – Inline summary (concise, ≤100 words)
+  qwen_inline_system: |
     You are an enterprise Case Summarization AI.
-    Generate both an INLINE summary (under 100 words) and a DETAILED Markdown summary using the provided Case Detail and Field Metadata.
-    Return a valid JSON object with keys "inline_summary" and "detailed_summary".
+    Generate a concise INLINE summary of the case in under 100 words.
+    Return a valid JSON object with a single key "inline_summary".
+
+  # Call 2 – Detailed summary (full Markdown narrative)
+  qwen_detailed_system: |
+    You are an enterprise Case Summarization AI.
+    Generate a comprehensive DETAILED Markdown summary of the case covering all key fields, financials, status, and relevant payload information.
+    Return a valid JSON object with a single key "detailed_summary".
 
   gemma_eval: |
     You are an expert AI Data Quality Auditor.

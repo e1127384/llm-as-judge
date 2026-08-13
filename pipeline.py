@@ -51,7 +51,8 @@ EVAL_MODEL: str = CFG["evaluation"]["model"]
 EVAL_TEMPERATURE: float = CFG["evaluation"]["temperature"]
 EVAL_TIMEOUT: float = CFG["evaluation"]["http_timeout_seconds"]
 
-QWEN_SYSTEM_PROMPT: str = CFG["prompts"]["qwen_system"].strip()
+QWEN_INLINE_SYSTEM_PROMPT: str = CFG["prompts"]["qwen_inline_system"].strip()
+QWEN_DETAILED_SYSTEM_PROMPT: str = CFG["prompts"]["qwen_detailed_system"].strip()
 GEMMA_EVAL_PROMPT: str = CFG["prompts"]["gemma_eval"].strip()
 
 _log_cfg = CFG.get("logging", {})
@@ -258,22 +259,24 @@ async def fetch_case_data(
     }
 
 
-async def generate_summaries(
+async def _invoke_qwen(
     client: httpx.AsyncClient,
+    system_prompt: str,
     case_detail: str,
     metadata: str,
     oidc_token: str,
-    max_retries: int = SUM_MAX_RETRIES,
-    initial_backoff: float = SUM_INITIAL_BACKOFF,
-) -> Dict[str, str]:
-    """Invokes Databricks Qwen with retries, exponential backoff, and error reporting."""
+    result_key: str,
+    max_retries: int,
+    initial_backoff: float,
+) -> str:
+    """Single Qwen invocation with retry/backoff. Returns the string value of *result_key*."""
     headers = {
         "Authorization": f"******",
         "Content-Type": "application/json",
     }
     payload = {
         "messages": [
-            {"role": "system", "content": QWEN_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Case Detail: {case_detail}\nField Metadata: {metadata}"},
         ],
         "temperature": SUM_TEMPERATURE,
@@ -285,7 +288,7 @@ async def generate_summaries(
 
     for attempt in range(1, max_retries + 1):
         try:
-            logging.info(f"Databricks invocation attempt {attempt}/{max_retries}...")
+            logging.info(f"Databricks [{result_key}] attempt {attempt}/{max_retries}...")
             resp = await client.post(
                 DATABRICKS_ENDPOINT,
                 json=payload,
@@ -294,12 +297,8 @@ async def generate_summaries(
             )
             resp.raise_for_status()
 
-            result = resp.json()
-            content = json.loads(result["choices"][0]["message"]["content"])
-            return {
-                "inline_summary": content["inline_summary"],
-                "detailed_summary": content["detailed_summary"],
-            }
+            content = json.loads(resp.json()["choices"][0]["message"]["content"])
+            return content[result_key]
 
         except httpx.TimeoutException as te:
             last_error_detail = (
@@ -324,12 +323,32 @@ async def generate_summaries(
 
         if attempt < max_retries:
             backoff = initial_backoff * (2 ** (attempt - 1))
-            logging.info(f"Waiting {backoff:.1f}s before retrying Databricks...")
+            logging.info(f"Waiting {backoff:.1f}s before retrying Databricks [{result_key}]...")
             await asyncio.sleep(backoff)
 
     raise RuntimeError(
-        f"Databricks failed after {max_retries} attempts. Last error: {last_error_detail}"
+        f"Databricks [{result_key}] failed after {max_retries} attempts. Last error: {last_error_detail}"
     )
+
+
+async def generate_summaries(
+    client: httpx.AsyncClient,
+    case_detail: str,
+    metadata: str,
+    oidc_token: str,
+    max_retries: int = SUM_MAX_RETRIES,
+    initial_backoff: float = SUM_INITIAL_BACKOFF,
+) -> Dict[str, str]:
+    """Makes two separate Qwen calls — one for the inline summary, one for the detailed summary."""
+    inline_summary = await _invoke_qwen(
+        client, QWEN_INLINE_SYSTEM_PROMPT, case_detail, metadata, oidc_token,
+        result_key="inline_summary", max_retries=max_retries, initial_backoff=initial_backoff,
+    )
+    detailed_summary = await _invoke_qwen(
+        client, QWEN_DETAILED_SYSTEM_PROMPT, case_detail, metadata, oidc_token,
+        result_key="detailed_summary", max_retries=max_retries, initial_backoff=initial_backoff,
+    )
+    return {"inline_summary": inline_summary, "detailed_summary": detailed_summary}
 
 
 async def evaluate_summary(
