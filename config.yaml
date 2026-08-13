@@ -1,0 +1,117 @@
+# =====================================================================
+# Pipeline Configuration
+# Edit this file to customise endpoints, credentials, concurrency,
+# model parameters, prompts and the target case-ID batch.
+# =====================================================================
+
+# ---------------------
+# Database
+# ---------------------
+db_path: "pipeline_checkpoint.db"
+
+# ---------------------
+# API Endpoints
+# ---------------------
+endpoints:
+  graphql: "https://api.internal.company.com/graphql"
+  databricks: "https://<databricks-instance>/serving-endpoints/qwen-summary/invocations"
+  gemma_local: "http://localhost:11434/v1/chat/completions"
+  faith_auth: "https://auth.internal.company.com/v1/faith/token"
+
+# ---------------------
+# Authentication
+# ---------------------
+auth:
+  faith:
+    client_id: "my_client_id"
+    client_secret: "my_client_secret"
+  databricks_oidc:
+    jar_path: "oidc-token-generator.jar"
+    keystore: "client.jks"
+  # Buffer (seconds) before token expiry to proactively refresh
+  token_refresh_buffer_seconds: 300
+
+# ---------------------
+# Concurrency
+# ---------------------
+concurrency:
+  max_concurrent_cases: 4  # Adjust based on local GPU VRAM & network bandwidth
+
+# ---------------------
+# Logging
+# ---------------------
+logging:
+  level: "INFO"          # DEBUG | INFO | WARNING | ERROR | CRITICAL
+  format: "%(asctime)s [%(levelname)s] %(message)s"
+  datefmt: "%Y-%m-%d %H:%M:%S"
+
+# ---------------------
+# Summarisation Model (Databricks / Qwen)
+# ---------------------
+summarisation:
+  temperature: 0.2
+  max_tokens: 1500
+  http_timeout_seconds: 60.0
+  http_connect_timeout_seconds: 10.0
+  max_retries: 3
+  initial_backoff_seconds: 2.0
+
+# ---------------------
+# Evaluation Model (local Gemma via Ollama)
+# ---------------------
+evaluation:
+  model: "gemma2"
+  temperature: 0.0
+  http_timeout_seconds: 90.0
+
+# ---------------------
+# Prompt Templates
+# ---------------------
+prompts:
+  qwen_system: |
+    You are an enterprise Case Summarization AI.
+    Generate both an INLINE summary (under 100 words) and a DETAILED Markdown summary using the provided Case Detail and Field Metadata.
+    Return a valid JSON object with keys "inline_summary" and "detailed_summary".
+
+  gemma_eval: |
+    You are an expert AI Data Quality Auditor.
+    Evaluate the AI summaries against the raw source data.
+
+    [RAW CASE DETAIL JSON]:
+    {case_detail}
+
+    [FIELD METADATA]:
+    {field_metadata}
+
+    [INLINE SUMMARY]:
+    {inline_summary}
+
+    [DETAILED SUMMARY]:
+    {detailed_summary}
+
+    Respond STRICTLY with a valid JSON object matching this schema:
+    {{
+      "factual_accuracy_score": <1-5>,
+      "metadata_alignment_score": <1-5>,
+      "inline_conciseness_score": <1-5>,
+      "detailed_coverage_score": <1-5>,
+      "passed_guardrail": <true/false>,
+      "reasoning": {{ "notes": "<string>" }},
+      "discrepancies_found": ["<string>"]
+    }}
+
+# ---------------------
+# Target Case IDs to process
+# ---------------------
+# Supports a static list or a generated range (start/end inclusive).
+cases:
+  # Option A – explicit list:
+  # ids:
+  #   - CASE_2001
+  #   - CASE_2002
+
+  # Option B – generated range (ids key takes precedence if both are set):
+  range:
+    prefix: "CASE_200"
+    start: 1
+    end: 20
